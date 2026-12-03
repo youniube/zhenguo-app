@@ -4,8 +4,6 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
-import 'models.dart';
-
 class LocalProfile {
   const LocalProfile({
     required this.id,
@@ -49,7 +47,9 @@ class LocalProfile {
         name.isEmpty ||
         name.length > 40 ||
         admin != (id == 'default') ||
-        sources.any((id) => !SourceSite.isKnown(id)) ||
+        sources.any(
+          (id) => !RegExp(r'^[a-z0-9][a-z0-9_-]{0,63}$').hasMatch(id),
+        ) ||
         (salt.isEmpty != hash.isEmpty) ||
         (salt.isNotEmpty &&
             (!RegExp(r'^[a-f0-9]{32}$').hasMatch(salt) ||

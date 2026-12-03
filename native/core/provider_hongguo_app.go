@@ -46,6 +46,9 @@ type hongguoAppClient struct {
 	deviceRegisterURL string
 	playbackDevice    hongguoPlaybackDevice
 	devicePending     *hongguoDeviceCall
+	playbackNonce     string
+	playbackStarted   int64
+	playbackHost      string
 	webOnce           sync.Once
 	webDownloader     *Downloader
 	webPending        chan struct{}

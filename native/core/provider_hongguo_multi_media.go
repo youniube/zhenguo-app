@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,29 +11,61 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
 
 var errHongguoPlaybackSession = errors.New("红果高清播放会话暂不可用")
 
+type hongguoPlaybackRoute struct {
+	base, path, method string
+}
+
+func hongguoPlaybackRoutes(base, preferred string) []hongguoPlaybackRoute {
+	var routes []hongguoPlaybackRoute
+	preload := []string{"https://reading.snssdk.com", "https://api5-normal-sinfonlinea.fqnovel.com", hongguoAppBaseURL}
+	tab := []string{hongguoAppBaseURL, "https://api5-normal-hl.fqnovel.com"}
+	if base != hongguoAppBaseURL {
+		preload, tab = []string{base}, []string{base}
+	}
+	for _, host := range preload {
+		route := hongguoPlaybackRoute{host, "/novel/player/multi_video_model/preload/v1", http.MethodPost}
+		if host == preferred {
+			routes = append([]hongguoPlaybackRoute{route}, routes...)
+		} else {
+			routes = append(routes, route)
+		}
+	}
+	for _, host := range tab {
+		routes = append(routes, hongguoPlaybackRoute{host, "/reading/bookapi/video_tab/multi_video_model/v1/", http.MethodGet})
+	}
+	return routes
+}
+
 func (d *Downloader) hongguoPlaybackModel(ctx context.Context, videoID string) (map[string]any, error) {
 	payload := map[string]any{
 		"biz_param": map[string]any{
-			"detail_page_version": 0, "device_level": 3, "disable_digg_stat": false,
-			"need_all_video_definition": true, "need_mp4_align": false,
-			"use_os_player": false, "use_server_dns": false, "video_platform": 1024,
+			"detail_page_version": 0, "device_level": 2, "disable_digg_stat": false,
+			"disable_video_relate_book": false, "need_all_video_definition": true,
+			"need_mp4_align": false, "use_os_player": false, "use_server_dns": false, "video_platform": 1024,
 		},
-		"mixed_video_id_map": map[string]any{"1004": []string{videoID}},
+		"dr_scene": "preload", "mixed_video_id_map": map[string]any{"1004": []string{videoID}},
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	if _, err := writer.Write(body); err != nil {
+		return nil, err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
 	client := d.hongguoClient()
 	client.mu.Lock()
-	base := client.baseURL
+	base, preferred := client.baseURL, client.playbackHost
 	client.mu.Unlock()
 	attempts := max(1, min(d.cfg.Retries, 3))
 	var lastErr error
@@ -50,69 +83,75 @@ func (d *Downloader) hongguoPlaybackModel(ctx context.Context, videoID string) (
 			return nil, err
 		}
 		rejectedID = ""
-		deviceID, installID := device.DeviceID, device.InstallID
-		entropy, err := newHongguoPlaybackEntropy()
-		if err != nil {
-			return nil, errors.New("红果高清请求签名初始化失败")
+		if !device.RegisteredAt.IsZero() && time.Since(device.RegisteredAt) < 8*time.Second {
+			select {
+			case <-time.After(1500 * time.Millisecond):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		}
-		query := url.Values{
-			"iid": {installID}, "device_id": {deviceID}, "ac": {"wifi"}, "channel": {"update_64"},
-			"aid": {"8662"}, "app_name": {"novelread"}, "version_code": {"71332"}, "version_name": {"7.1.3.32"},
-			"device_platform": {"android"}, "os": {"android"}, "ssmix": {"a"}, "device_type": {"25053RT47C"},
-			"device_brand": {"Redmi"}, "language": {"zh"}, "os_api": {"36"}, "os_version": {"16"},
-			"manifest_version_code": {"71332"}, "resolution": {"1280*2772"}, "dpi": {"520"}, "update_version_code": {"71332"},
-			"host_abi": {"arm64-v8a"}, "dragon_device_type": {"phone"}, "pv_player": {"71332"},
-			"compliance_status": {"0"}, "need_personal_recommend": {"1"}, "player_so_load": {"1"}, "is_android_pad_screen": {"0"},
-		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/novel/player/multi_video_model/v1/", bytes.NewReader(body))
-		if err != nil {
-			return nil, err
-		}
-		request.Header.Set("User-Agent", hongguoPlaybackUserAgent)
-		request.Header.Set("Accept", "application/json; charset=utf-8,application/x-protobuf")
-		request.Header.Set("Content-Type", "application/json; charset=UTF-8")
-		request.Header.Set("X-XS-From-Web", "0")
-		request.Header.Set("X-Tt-Request-Tag", "t=0;n=0")
-		request.Header.Set("Sdk-Version", "2")
-		request.Header.Set("Passport-Sdk-Version", "50561")
-		request.Header.Set("X-Vc-Bdturing-Sdk-Version", "3.7.2.cn")
-		request.Header.Set("X-Tt-Dt", "")
-		response, err := d.doPreparedCatalogRequest(request, 30*time.Second, func(prepared *http.Request) {
-			now := time.Now()
-			query.Set("ts", strconv.FormatInt(now.Unix(), 10))
-			query.Set("_rticket", strconv.FormatInt(now.UnixMilli(), 10))
-			prepared.URL.RawQuery = strings.ReplaceAll(strings.ReplaceAll(query.Encode(), "+", "%20"), "%2A", "*")
-			signHongguoPlaybackRequest(prepared, body, deviceID, now, entropy)
-		})
-		if err != nil {
-			lastErr = err
-			var backoff *requestBackoff
-			if errors.As(err, &backoff) || ctx.Err() != nil {
+		for _, route := range hongguoPlaybackRoutes(base, preferred) {
+			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			continue
-		}
-		content, readErr := io.ReadAll(io.LimitReader(response.Body, providerMaxBodyBytes+1))
-		response.Body.Close()
-		if readErr != nil {
-			lastErr = readErr
-			continue
-		}
-		if response.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("红果高清接口 HTTP %d", response.StatusCode)
-			if response.StatusCode >= 400 && response.StatusCode < 500 {
-				return nil, lastErr
+			query := hongguoPlaybackV5Query(device)
+			var wire []byte
+			userAgent := "okhttp/4.12.0"
+			if route.method == http.MethodPost {
+				wire = compressed.Bytes()
+			} else {
+				query.Set("video_id", videoID)
+				for key, value := range map[string]string{"video_id_type": "0", "device_level": "1", "need_all_video_definition": "1", "need_mp4_align": "0", "use_os_player": "0", "video_platform": "1024", "source": "0", "from_video_id": ""} {
+					query.Set(key, value)
+				}
+				userAgent = "com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
 			}
-			continue
-		}
-		model, err := parseHongguoPlaybackModel(content, videoID)
-		if err == nil {
-			return model, nil
-		}
-		lastErr = err
-		if errors.Is(err, errHongguoPlaybackSession) {
-			rejectedID = deviceID
-			attempts = max(attempts, 2)
+			request, err := http.NewRequestWithContext(ctx, route.method, strings.TrimRight(route.base, "/")+route.path+"?"+query.Encode(), bytes.NewReader(wire))
+			if err != nil {
+				return nil, err
+			}
+			request.Header.Set("User-Agent", userAgent)
+			request.Header.Set("Accept", "application/json")
+			if route.method == http.MethodPost {
+				request.Header.Set("Content-Encoding", "gzip")
+			} else {
+				request.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+			}
+			if err := d.signHongguoPlaybackV5(request, wire); err != nil {
+				return nil, err
+			}
+			response, err := d.doCatalogRequestWithTimeout(request, 12*time.Second)
+			if err != nil {
+				lastErr = err
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				continue
+			}
+			content, readErr := io.ReadAll(io.LimitReader(response.Body, providerMaxBodyBytes+1))
+			response.Body.Close()
+			if readErr != nil {
+				lastErr = readErr
+				continue
+			}
+			if response.StatusCode != http.StatusOK {
+				lastErr = fmt.Errorf("红果高清接口 HTTP %d", response.StatusCode)
+				continue
+			}
+			model, err := parseHongguoPlaybackModel(content, videoID)
+			if err == nil {
+				if route.method == http.MethodPost {
+					client.mu.Lock()
+					client.playbackHost = route.base
+					client.mu.Unlock()
+				}
+				return model, nil
+			}
+			lastErr = err
+			if errors.Is(err, errHongguoPlaybackSession) {
+				rejectedID = device.DeviceID
+				attempts = max(attempts, 2)
+			}
 		}
 	}
 	return nil, lastErr
@@ -131,11 +170,19 @@ func parseHongguoPlaybackModel(content []byte, videoID string) (map[string]any, 
 	if decoder.Decode(&result) != nil || result == nil {
 		return nil, fmt.Errorf("%w：响应格式异常", errHongguoPlaybackSession)
 	}
-	code := firstNonEmpty(mapString(result, "code", "Code", "status_code"), mapString(nestedMap(result, "BaseResp"), "StatusCode"))
-	if code != "" && code != "0" {
-		return nil, fmt.Errorf("红果高清接口暂不可用（%s）", truncate(code, 20))
+	for _, code := range []string{mapString(result, "code", "Code", "status_code"), mapString(nestedMap(result, "BaseResp"), "StatusCode")} {
+		if code != "" && code != "0" {
+			return nil, fmt.Errorf("红果高清接口暂不可用（%s）", truncate(code, 20))
+		}
 	}
-	entry := nestedMap(result, "data", videoID)
+	data := nestedMap(result, "data")
+	entry := nestedMap(data, "video_model_data", videoID)
+	if len(entry) == 0 {
+		entry = nestedMap(data, "1004", videoID)
+	}
+	if len(entry) == 0 {
+		entry = nestedMap(data, videoID)
+	}
 	var model map[string]any
 	switch value := entry["video_model"].(type) {
 	case map[string]any:

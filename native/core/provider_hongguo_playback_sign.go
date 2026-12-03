@@ -94,6 +94,10 @@ func hongguoPlaybackGorgon(query string, body [16]byte, timestamp uint32, random
 }
 
 func hongguoPlaybackHelios(timestamp, random uint32) string {
+	return hongguoPlaybackHeliosWithLicense(timestamp, random, "1588093228")
+}
+
+func hongguoPlaybackHeliosWithLicense(timestamp, random uint32, license string) string {
 	seed := append(binary.LittleEndian.AppendUint32(nil, random), []byte("8662")...)
 	digest := md5.Sum(seed)
 	encoded := []byte(hex.EncodeToString(digest[:]))
@@ -111,7 +115,7 @@ func hongguoPlaybackHelios(timestamp, random uint32) string {
 		table[i+1] = value
 		a, b, queue = value, queue[0], queue[1:]
 	}
-	data := []byte(strconv.FormatUint(uint64(timestamp), 10) + "-1588093228-8662")
+	data := []byte(strconv.FormatUint(uint64(timestamp), 10) + "-" + license + "-8662")
 	padding := 16 - len(data)%16
 	for i := 0; i < padding; i++ {
 		data = append(data, byte(padding))

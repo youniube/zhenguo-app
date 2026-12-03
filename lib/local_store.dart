@@ -8,6 +8,7 @@ import 'launcher_icon.dart';
 import 'local_profiles.dart';
 import 'watch_stats.dart';
 import 'local_snapshot.dart';
+import 'local_preferences.dart';
 import 'models.dart';
 import 'playback_preferences.dart';
 import 'download_preferences.dart';
@@ -23,11 +24,15 @@ class LibraryChanges extends ChangeNotifier {
 }
 
 class LocalStore extends ChangeNotifier {
-  LocalStore(this.preferences) {
+  LocalStore(
+    this.preferences, {
+    this.reloadPreferences = reloadLocalPreferences,
+  }) {
     _initialize();
   }
 
   final SharedPreferences preferences;
+  final PreferencesReloader reloadPreferences;
   LocalSnapshot? _snapshot;
   final LibraryChanges _libraryChanges = LibraryChanges();
   Listenable get libraryChanges => _libraryChanges;
@@ -52,8 +57,13 @@ class LocalStore extends ChangeNotifier {
   DateTime _retryAfter = DateTime(2000);
 
   void _initialize() {
+    _snapshot?.encoder.dispose();
+    _snapshot = null;
     try {
-      _snapshot = LocalSnapshot(preferences);
+      _snapshot = LocalSnapshot(
+        preferences,
+        reloadPreferences: reloadPreferences,
+      );
       final raw = _snapshot!.getString('profiles');
       if (raw == null &&
           (_snapshot!.getString('activeProfile') != null ||
@@ -73,7 +83,7 @@ class LocalStore extends ChangeNotifier {
       _locked = forceLogin && profile.protected;
       _loadLibrary();
     } catch (_) {
-      _block('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
+      _block('本地用户配置无法验证，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
     }
   }
 
@@ -929,7 +939,11 @@ class LocalStore extends ChangeNotifier {
     if (cleanName.isEmpty || cleanName.length > 40) {
       throw StateError('用户名需要 1 至 40 个字符');
     }
-    if (sources.any((source) => !SourceSite.isKnown(source))) {
+    if (sources.any(
+      (source) =>
+          !SourceSite.isKnown(source) &&
+          !(old?.sources.contains(source) ?? false),
+    )) {
       throw StateError('站源无效');
     }
     if (targetId != 'default' &&
@@ -1241,7 +1255,10 @@ class LocalStore extends ChangeNotifier {
             : backupAdmin;
         if (!verifier.protected) throw StateError('无法验证管理员身份，请使用包含管理员密码的备份恢复');
         await _checkPin(verifier, pin);
-        _snapshot ??= LocalSnapshot.empty(preferences);
+        _snapshot ??= LocalSnapshot.empty(
+          preferences,
+          reloadPreferences: reloadPreferences,
+        );
         await _installBackup(data);
       });
 
@@ -1264,7 +1281,13 @@ class LocalStore extends ChangeNotifier {
         : null;
     final previousId = _current;
     final previousLocked = locked;
-    await preferences.reload();
+    try {
+      await reloadPreferences(preferences);
+    } catch (_) {
+      _block('无法重新读取本地配置，已锁定访问。请检查配置文件及访问权限后重试。');
+      _notify();
+      throw StateError('无法重新读取本地配置，请检查配置文件及访问权限后重试');
+    }
     _initialize();
     if (_configurationError == null &&
         previousProfiles == _string('profiles') &&

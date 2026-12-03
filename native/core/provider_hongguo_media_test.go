@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -87,28 +88,35 @@ func TestHongguoSignedPlaybackHeadersQualitiesAndPlaylist(t *testing.T) {
 		case "/player/700001/800002":
 			pageRequests++
 			_, _ = io.WriteString(writer, hongguoWebMediaFixture("700001", "800002", 2, base+"/video/public/800002/360p.mp4"))
-		case "/novel/player/multi_video_model/v1/":
+		case "/novel/player/multi_video_model/preload/v1":
 			modelRequests++
 			var payload map[string]any
-			_ = json.NewDecoder(request.Body).Decode(&payload)
+			compressed, err := gzip.NewReader(request.Body)
+			if err != nil {
+				t.Error(err)
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			defer compressed.Close()
+			_ = json.NewDecoder(compressed).Decode(&payload)
 			ids, _ := nestedMap(payload, "mixed_video_id_map")["1004"].([]any)
-			if request.Method != http.MethodPost || len(ids) != 1 || ids[0] != "800002" || payload["dr_scene"] != nil || mapString(nestedMap(payload, "biz_param"), "video_platform") != "1024" || len(nestedMap(payload, "biz_param")) != 8 {
+			if request.Method != http.MethodPost || len(ids) != 1 || ids[0] != "800002" || payload["dr_scene"] != "preload" || mapString(nestedMap(payload, "biz_param"), "video_platform") != "1024" || len(nestedMap(payload, "biz_param")) != 9 {
 				t.Errorf("wrong batch request: %s, %+v", request.Method, payload)
 			}
-			if request.Header.Get("X-Gorgon") == "" || request.Header.Get("X-SS-STUB") == "" || request.URL.Query().Get("host_abi") != "arm64-v8a" {
+			if request.Header.Get("Content-Encoding") != "gzip" || request.Header.Get("X-SS-STUB") == "" || request.URL.Query().Get("host_abi") != "arm64-v8a" {
 				t.Errorf("batch signature or query missing: %+v", request.Header)
 			}
-			for _, header := range []string{"X-Ladon", "X-Khronos", "X-Argus", "X-Gorgon", "X-Helios", "X-Medusa"} {
+			for _, header := range []string{"X-Khronos", "X-Helios", "X-Medusa"} {
 				if request.Header.Get(header) == "" {
 					t.Errorf("signed playback header missing: %s", header)
 				}
 			}
 			for _, key := range []string{"device_id", "iid"} {
-				if value := request.URL.Query().Get(key); len(value) != 18 || !hongguoNumericID.MatchString(value) {
-					t.Errorf("playback device ID must contain 18 digits: %s", key)
+				if value := request.URL.Query().Get(key); len(value) < 15 || !hongguoNumericID.MatchString(value) {
+					t.Errorf("playback device ID is invalid: %s", key)
 				}
 			}
-			if request.Header.Get("User-Agent") != hongguoPlaybackUserAgent || request.URL.Query().Get("version_code") != "71332" {
+			if request.Header.Get("User-Agent") != "okhttp/4.12.0" || request.URL.Query().Get("version_code") != "74532" || len(request.URL.Query().Get("cdid")) != 36 {
 				t.Error("playback protocol does not match the supplied implementation")
 			}
 			model, _ := json.Marshal(map[string]any{"video_id": "800002", "video_duration": 8, "fallback_api": map[string]any{"fallback_api": base + "/fallback?token=a%2Fb"}})
@@ -293,7 +301,7 @@ func TestHongguoSignedPlaybackDoesNotFallBackToPublicVideo(t *testing.T) {
 	requests, registrations := 0, 0
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
-		case "/novel/player/multi_video_model/v1/":
+		case "/novel/player/multi_video_model/preload/v1", "/reading/bookapi/video_tab/multi_video_model/v1/":
 			requests++
 			_, _ = io.WriteString(writer, `{"data":{}}`)
 		case "/register":
@@ -309,7 +317,7 @@ func TestHongguoSignedPlaybackDoesNotFallBackToPublicVideo(t *testing.T) {
 	d.hongguoClient().baseURL = server.URL
 	d.hongguoClient().deviceRegisterURL = server.URL + "/register"
 	_, err := d.resolveHongguoMedia(context.Background(), Task{DramaID: "hongguo:700001", Chapter: Chapter{VideoURL: "hongguo-cenc://800001"}})
-	if err == nil || requests != 2 || registrations != 1 || !strings.Contains(err.Error(), "高清接口") {
+	if err == nil || requests != 4 || registrations != 1 || !strings.Contains(err.Error(), "高清接口") {
 		t.Fatalf("failed signed playback must report its error after one session renewal: requests=%d, registrations=%d, error=%v", requests, registrations, err)
 	}
 }

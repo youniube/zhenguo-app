@@ -171,6 +171,9 @@ func (d *Downloader) fetchHongguoWebChapters(ctx context.Context, sourceID strin
 		if vid == "" || vid == "<nil>" {
 			continue
 		}
+		if !hongguoNumericID.MatchString(vid) {
+			return title, nil, errors.New("红果网页仅返回临时分集标识，请稍后重新获取 App 分集目录")
+		}
 		idx := i + 1
 		chapters = append(chapters, Chapter{ID: providerChapterID(sourceHongguo, sourceID, vid), Source: sourceHongguo, Title: fmt.Sprintf("第%d集", idx), VideoURL: "hongguo-cenc://" + vid, CurrentEpisode: rawEpisode(idx)})
 	}

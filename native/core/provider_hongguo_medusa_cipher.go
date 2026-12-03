@@ -90,6 +90,10 @@ func hongguoMedusaCipherBlock(state [16]byte, keys [48]byte, sbox []byte, group 
 		{0, 9, 14, 7, 4, 13, 2, 11, 8, 1, 6, 3, 12, 5, 10, 15},
 		{0, 9, 14, 11, 4, 13, 2, 7, 8, 1, 6, 15, 12, 5, 10, 3},
 	}[group]
+	return hongguoMedusaCipherBlockWithOrder(state, keys, sbox, permutation, orders)
+}
+
+func hongguoMedusaCipherBlockWithOrder(state [16]byte, keys [48]byte, sbox []byte, permutation [4]int, orders [16]int) [16]byte {
 	addKey := func(offset int) {
 		for row := 0; row < 4; row++ {
 			for column := 0; column < 4; column++ {

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,17 +19,17 @@ func TestHongguoPlaybackRenewsEmptySessionAndReusesRegisteredDevice(t *testing.T
 		switch request.URL.Path {
 		case "/register":
 			registrations.Add(1)
-			var body map[string]any
-			_ = json.NewDecoder(request.Body).Decode(&body)
+			body := readHongguoRegistrationFixture(t, request)
 			header := nestedMap(body, "header")
-			if request.Method != http.MethodPost || request.Header.Get("User-Agent") != hongguoAppUserAgent ||
-				mapString(body, "magic_tag") != "ss_app_log" || mapString(header, "version_code") != "73532" ||
-				len(mapString(header, "openudid")) != 16 || request.URL.Query().Get("req_id") == "" {
-				t.Error("device registration does not match the supplied Python profile")
+			if request.Method != http.MethodPost || request.Header.Get("Content-Type") != "application/octet-stream;tt-data=a" ||
+				mapString(body, "magic_tag") != "ss_app_log" || mapString(header, "version_code") != "74332" ||
+				len(mapString(header, "openudid")) != 16 || request.URL.Query().Get("tt_data") != "a" {
+				t.Error("device registration does not match the supplied V5 implementation")
 			}
 			_, _ = io.WriteString(writer, `{"device_id_str":"8123456789012345678","install_id_str":"8234567890123456789"}`)
-		case "/novel/player/multi_video_model/v1/":
-			if models.Add(1) == 1 {
+		case "/novel/player/multi_video_model/preload/v1", "/reading/bookapi/video_tab/multi_video_model/v1/":
+			models.Add(1)
+			if registrations.Load() == 0 {
 				_, _ = io.WriteString(writer, `{"data":{}}`)
 				return
 			}
@@ -36,7 +37,14 @@ func TestHongguoPlaybackRenewsEmptySessionAndReusesRegisteredDevice(t *testing.T
 				t.Error("playback did not reuse the newly registered device")
 			}
 			var body map[string]any
-			_ = json.NewDecoder(request.Body).Decode(&body)
+			compressed, err := gzip.NewReader(request.Body)
+			if err != nil {
+				t.Error(err)
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			defer compressed.Close()
+			_ = json.NewDecoder(compressed).Decode(&body)
 			ids, _ := nestedMap(body, "mixed_video_id_map")["1004"].([]any)
 			if len(ids) != 1 {
 				t.Error("playback request lost its episode ID")
@@ -63,7 +71,7 @@ func TestHongguoPlaybackRenewsEmptySessionAndReusesRegisteredDevice(t *testing.T
 			t.Fatalf("playback did not recover an empty model: %+v, %v", media, err)
 		}
 	}
-	if models.Load() != 3 || registrations.Load() != 1 {
+	if models.Load() != 4 || registrations.Load() != 1 {
 		t.Fatalf("unexpected model/registration counts: %d/%d", models.Load(), registrations.Load())
 	}
 }
@@ -115,7 +123,7 @@ func TestHongguoDeviceRefreshIsSharedAndWaitCanBeCanceled(t *testing.T) {
 	}
 }
 
-func TestHongguoDeviceRegistrationFailureUsesFreshPair(t *testing.T) {
+func TestHongguoDeviceRegistrationFailureDoesNotInventAUsableDevice(t *testing.T) {
 	d := sourceFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
 		return sourceFixtureResponse(request, http.StatusOK, `{"device_id_str":"0","install_id_str":"0"}`), nil
 	})
@@ -124,8 +132,8 @@ func TestHongguoDeviceRegistrationFailureUsesFreshPair(t *testing.T) {
 	}
 	d.hongguoClient().playbackDevice = hongguoPlaybackDevice{DeviceID: "100000000000000001", InstallID: "100000000000000002"}
 	device, err := d.hongguoPlaybackSession(context.Background(), "100000000000000001")
-	if err != nil || len(device.DeviceID) != 18 || len(device.InstallID) != 18 || device.DeviceID == "100000000000000001" {
-		t.Fatalf("registration failure did not use the script's fresh-device fallback: %+v, %v", device, err)
+	if err == nil || device.DeviceID != "" || device.InstallID != "" {
+		t.Fatalf("registration failure invented an unregistered playback identity: %+v, %v", device, err)
 	}
 }
 

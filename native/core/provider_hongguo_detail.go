@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"sort"
 	"strconv"
 	"time"
@@ -47,11 +46,7 @@ func (downloader *Downloader) hongguoAppDetail(ctx context.Context, seriesID str
 	pending := &hongguoDetailCall{done: make(chan struct{})}
 	client.pending[seriesID] = pending
 	client.mu.Unlock()
-	result, err := downloader.hongguoAppRequest(ctx, http.MethodPost, "/novel/player/video_detail/v1/", nil, map[string]any{"series_id": seriesID})
-	var entry hongguoDetailEntry
-	if err == nil {
-		entry, err = parseHongguoAppDetail(result, seriesID)
-	}
+	entry, err := downloader.fetchHongguoAppDirectory(ctx, seriesID)
 	client.mu.Lock()
 	if err == nil {
 		if len(client.details) >= 128 {

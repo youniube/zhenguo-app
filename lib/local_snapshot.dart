@@ -3,12 +3,19 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'local_encoder.dart';
+import 'local_preferences.dart';
 
 class LocalSnapshot {
-  LocalSnapshot(this.preferences) {
+  LocalSnapshot(
+    this.preferences, {
+    this.reloadPreferences = reloadLocalPreferences,
+  }) {
     reloadValues();
   }
-  LocalSnapshot.empty(this.preferences);
+  LocalSnapshot.empty(
+    this.preferences, {
+    this.reloadPreferences = reloadLocalPreferences,
+  });
 
   static const storageKey = 'localSnapshot.v1';
   static const libraryKeys = {
@@ -42,8 +49,10 @@ class LocalSnapshot {
     'exportDirectory',
     'storagePromptShown',
     'liveActivated',
+    'sourceSwitches',
   };
   final SharedPreferences preferences;
+  final PreferencesReloader reloadPreferences;
   final SnapshotEncoder encoder = SnapshotEncoder();
   Map<String, Object> _values = {};
 
@@ -55,8 +64,16 @@ class LocalSnapshot {
       ).hasMatch(key);
 
   Map<String, Object> get values => Map.of(_values);
-  String? getString(String key) => _values[key] as String?;
-  bool? getBool(String key) => _values[key] as bool?;
+  String? getString(String key) {
+    final value = _values[key];
+    return value is String ? value : null;
+  }
+
+  bool? getBool(String key) {
+    final value = _values[key];
+    if (value is bool) return value;
+    return value != null && key == 'fullMode' ? false : null;
+  }
 
   void reloadValues() {
     final raw = preferences.getString(storageKey);
@@ -72,7 +89,20 @@ class LocalSnapshot {
     if (decoded['version'] != 1 || decoded['values'] is! Map) {
       throw const FormatException('本地配置快照无效');
     }
-    final values = Map<String, Object>.from(decoded['values'] as Map);
+    final values = <String, Object>{};
+    for (final entry in (decoded['values'] as Map).entries) {
+      if (entry.key is! String || !owns(entry.key as String)) {
+        throw const FormatException('本地配置字段无效');
+      }
+      if (entry.value == null) {
+        if ({'profiles', 'activeProfile', 'forceLogin'}.contains(entry.key)) {
+          throw const FormatException('本地登录配置字段无效');
+        }
+        if (entry.key == 'fullMode') values['fullMode'] = false;
+        continue;
+      }
+      values[entry.key as String] = entry.value as Object;
+    }
     if (!values.containsKey('profiles')) {
       throw const FormatException('本地配置快照无效');
     }
@@ -82,19 +112,16 @@ class LocalSnapshot {
 
   void _validate(Map<String, Object> values) {
     for (final entry in values.entries) {
-      final boolean = {
-        'hideVip',
-        'autoExport',
-        'exportPosters',
-        'forceLogin',
-        'greenMode',
-        'fullMode',
-        'storagePromptShown',
-        'liveActivated',
-      }.contains(entry.key.split('.').last);
-      if (!owns(entry.key) ||
-          (boolean ? entry.value is! bool : entry.value is! String)) {
+      if (!owns(entry.key)) {
         throw const FormatException('本地配置字段无效');
+      }
+      final invalidLoginField = switch (entry.key) {
+        'profiles' || 'activeProfile' => entry.value is! String,
+        'forceLogin' => entry.value is! bool,
+        _ => false,
+      };
+      if (invalidLoginField) {
+        throw const FormatException('本地登录配置字段无效');
       }
     }
   }
@@ -122,11 +149,11 @@ class LocalSnapshot {
       }
     } catch (_) {
       try {
-        await preferences.reload();
+        await reloadPreferences(preferences);
         if (preferences.get(storageKey) != previous) {
           final restored = await _restore(previous);
           if (!restored) throw StateError('无法恢复原配置');
-          await preferences.reload();
+          await reloadPreferences(preferences);
           if (preferences.get(storageKey) != previous) {
             throw StateError('无法恢复原配置');
           }
