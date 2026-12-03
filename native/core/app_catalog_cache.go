@@ -194,6 +194,7 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 	var items []nativeDrama
 	if result.Page == 1 {
 		items = result.Items
+		base, _, _ := strings.Cut(source, "|")
 		if len(previous) > 0 {
 			old := make(map[string]nativeDrama, len(previous))
 			for _, item := range previous {
@@ -206,16 +207,18 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 			for _, item := range items {
 				fresh[item.ID] = true
 			}
-			for _, item := range previous {
-				if !fresh[item.ID] {
-					items = append(items, item)
+			if !idjSourceID.MatchString(base) {
+				for _, item := range previous {
+					if !fresh[item.ID] {
+						items = append(items, item)
+					}
+				}
+				result.Page = max(1, state.Page)
+				if source != sourceHongguo && state.Page > 1 {
+					result.HasMore = state.HasMore
 				}
 			}
 			result.Items = items
-			result.Page = max(1, state.Page)
-			if source != sourceHongguo && state.Page > 1 {
-				result.HasMore = state.HasMore
-			}
 		}
 	} else {
 		items = mergeNativeCatalog(previous, result.Items)

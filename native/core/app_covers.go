@@ -83,6 +83,14 @@ func newNativeCoverCache(directory string, downloader *Downloader) *nativeCoverC
 }
 
 func nativeCoverReferer(downloader *Downloader, source, address string) string {
+	if plugin := downloader.idj.plugin(source); plugin != nil {
+		for _, domain := range plugin.Manifest.Permissions.HTTP {
+			if !strings.HasPrefix(domain, "*.") {
+				return "https://" + domain + "/"
+			}
+		}
+		return ""
+	}
 	if source == sourceMiguoHoney {
 		return miguoHoneyReferer
 	}
@@ -127,6 +135,12 @@ func (cache *nativeCoverCache) loadAddress(ctx context.Context, drama nativeDram
 	source := canonicalProviderSource(drama.Source)
 	if source == "" {
 		source = sourceFromDramaID(drama.ID)
+	}
+	if idjSourceID.MatchString(source) {
+		plugin := cache.downloader.idj.plugin(source)
+		if plugin == nil || !idjAllowed(address, plugin.mediaDomains()) {
+			return "", errors.New("海报地址超出插件授权域名")
+		}
 	}
 	referer := nativeCoverReferer(cache.downloader, source, drama.Cover)
 	digest := sha256.Sum256([]byte(source + "\x00" + drama.Cover + "\x00" + referer))
@@ -177,7 +191,7 @@ func (cache *nativeCoverCache) fetch(key string, drama nativeDrama, referer, fal
 	var err error
 	select {
 	case cache.slots <- struct{}{}:
-		data, err = cache.download(ctx, drama.Cover, referer)
+		data, err = cache.download(ctx, drama.Cover, referer, sourceFromDramaID(drama.ID))
 		<-cache.slots
 	case <-ctx.Done():
 		err = ctx.Err()
@@ -209,7 +223,7 @@ func (cache *nativeCoverCache) fetch(key string, drama nativeDrama, referer, fal
 	}
 }
 
-func (cache *nativeCoverCache) download(ctx context.Context, address, referer string) ([]byte, error) {
+func (cache *nativeCoverCache) download(ctx context.Context, address, referer, source string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(context.WithValue(ctx, nativeCoverNetworkKey{}, true), http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -226,6 +240,14 @@ func (cache *nativeCoverCache) download(ctx context.Context, address, referer st
 		}
 		request.Header.Set("Referer", referer)
 		return nil
+	}
+	if idjSourceID.MatchString(source) {
+		plugin := cache.downloader.idj.plugin(source)
+		if plugin == nil || !idjAllowed(request.URL, plugin.mediaDomains()) {
+			return nil, errors.New("海报地址超出插件授权域名")
+		}
+		scope := idjMediaAccess{transport: cache.downloader.idj.transport, domains: plugin.mediaDomains()}
+		client = *scope.client(24 * time.Second)
 	}
 	response, err := client.Do(request)
 	if err != nil {

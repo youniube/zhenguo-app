@@ -18,6 +18,21 @@ func (d *Downloader) nativeCoverAddress(ctx context.Context, drama nativeDrama) 
 	if !valid {
 		return "", errors.New("无效的剧集 ID")
 	}
+	if idjSourceID.MatchString(source) {
+		plugin := d.idj.plugin(source)
+		if plugin == nil {
+			return "", errors.New("请先安装此 i短剧插件")
+		}
+		var detail idjDetail
+		if err := d.idj.invoke(ctx, plugin, "detail", map[string]any{"id": id}, &detail); err != nil {
+			return "", err
+		}
+		address, _ := idjHTTPS(string(detail.Cover))
+		if !idjAllowed(address, plugin.mediaDomains()) {
+			return "", errors.New("插件未返回有效海报地址")
+		}
+		return address.String(), nil
+	}
 	switch source {
 	case sourceHongguo:
 		if !hongguoNumericID.MatchString(id) {

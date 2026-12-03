@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'app_build.dart';
+import 'idj_sources.dart';
 import 'source_capabilities.dart';
 
 class SourceSite {
@@ -12,8 +13,12 @@ class SourceSite {
   /// 成人站源。绿色模式开启时不出现在站源管理与选择列表里。
   final bool adult;
   static Map<String, SourceCapabilities> _nativeCapabilities = const {};
-  SourceCapabilities? get capabilities => _nativeCapabilities[id];
+  static Map<String, IdjPlugin> _plugins = const {};
+  static List<SourceSite> _pluginSites = const [];
+  SourceCapabilities? get capabilities =>
+      _plugins[id]?.capabilities ?? _nativeCapabilities[id];
   String get adapterFingerprint => capabilities?.fingerprint ?? '未加载';
+  bool get isIdjPlugin => _plugins.containsKey(id);
 
   static void installCapabilities(Object? raw, Object? schema) {
     if (schema != 1 || raw is! List)
@@ -23,13 +28,28 @@ class SourceSite {
       if (entry is! Map || entry['id'] is! String)
         throw const FormatException('站源能力描述无效');
       final id = entry['id'] as String;
-      if (!isAvailable(id) || items.containsKey(id))
+      if (!_builtinValues.any((source) => source.id == id) ||
+          items.containsKey(id))
         throw const FormatException('站源能力描述与当前版本不一致');
       items[id] = SourceCapabilities.fromJson(Map<String, dynamic>.from(entry));
     }
-    if (values.any((source) => !items.containsKey(source.id)))
+    if (_builtinValues.any((source) => !items.containsKey(source.id)))
       throw const FormatException('原生核心的站源能力描述不完整');
     _nativeCapabilities = Map.unmodifiable(items);
+  }
+
+  static void installIdjPlugins(List<IdjPlugin> plugins) {
+    final selected = allSourcesEnabled ? plugins : const <IdjPlugin>[];
+    _plugins = {for (final plugin in selected) plugin.source: plugin};
+    _pluginSites = [
+      for (final plugin in selected)
+        SourceSite(
+          plugin.source,
+          plugin.entry.name,
+          plugin.entry.description,
+          adult: plugin.entry.adult,
+        ),
+    ];
   }
 
   bool get onlineSearch =>
@@ -137,18 +157,30 @@ class SourceSite {
     xiaopingguo,
     miguoHoney,
   ];
-  static final knownValues = List<SourceSite>.unmodifiable([
+  static final _knownBuiltins = List<SourceSite>.unmodifiable([
     ...allValues.where((site) => !site.adult),
     ...allValues.where((site) => site.adult),
   ]);
   // 默认版本保持红果单站源；全站源版再开放已知站源集合。
-  static final values = allSourcesEnabled ? knownValues : [hongguo];
-  static bool isAvailable(String id) => values.any((site) => site.id == id);
-  static bool isKnown(String id) => allValues.any((site) => site.id == id);
-  static bool isAdult(String id) =>
-      allValues.any((site) => site.id == id && site.adult);
-  static SourceSite byId(String id) =>
-      allValues.firstWhere((site) => site.id == id, orElse: () => hongguo);
+  static final _builtinValues = allSourcesEnabled ? _knownBuiltins : [hongguo];
+  static List<SourceSite> get knownValues => List.unmodifiable([
+    ..._knownBuiltins.where((site) => !site.adult),
+    ..._pluginSites.where((site) => !site.adult),
+    ..._knownBuiltins.where((site) => site.adult),
+    ..._pluginSites.where((site) => site.adult),
+  ]);
+  static List<SourceSite> get values =>
+      allSourcesEnabled ? knownValues : _builtinValues;
+  static bool isAvailable(String id) =>
+      _builtinValues.any((site) => site.id == id) || _plugins.containsKey(id);
+  static bool isKnown(String id) =>
+      allValues.any((site) => site.id == id) || _plugins.containsKey(id);
+  static final _idjSourceId = RegExp(r'^idj-[a-f0-9]{28}$');
+  static bool isIdjSourceId(String id) => _idjSourceId.hasMatch(id);
+  static bool isAdult(String id) => byId(id).adult;
+  static SourceSite byId(String id) => allValues
+      .followedBy(_pluginSites)
+      .firstWhere((site) => site.id == id, orElse: () => hongguo);
 }
 
 class SourceGroup {
@@ -400,10 +432,16 @@ class Episode {
 }
 
 class DramaDetail {
-  DramaDetail(this.drama, this.episodes, {this.warning = ''});
+  DramaDetail(
+    this.drama,
+    this.episodes, {
+    this.warning = '',
+    this.related = const [],
+  });
   final Drama drama;
   final List<Episode> episodes;
   final String warning;
+  final List<Drama> related;
   factory DramaDetail.fromJson(Map<String, dynamic> json) {
     final rows = json['chapters'] as List? ?? const [];
     return DramaDetail(
@@ -413,6 +451,10 @@ class DramaDetail {
           Episode(Map<String, dynamic>.from(rows[i] as Map), i + 1),
       ],
       warning: json['warning'] as String? ?? '',
+      related: [
+        for (final row in json['related'] as List? ?? const [])
+          Drama.fromJson(Map<String, dynamic>.from(row as Map)),
+      ],
     );
   }
 }

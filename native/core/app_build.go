@@ -40,6 +40,10 @@ func nativeDownloadAvailable(job nativeDownloadJob) bool {
 
 func nativeAuthorizeInput(input nativeInput) error {
 	switch input.Action {
+	case "idj":
+		if buildAllSources != "true" {
+			return errNativeBuildSource
+		}
 	case "recommendations", "cachedRecommendations", "suggestions":
 		if !nativeSourceAvailable(sourceHongguo) {
 			return errNativeBuildSource

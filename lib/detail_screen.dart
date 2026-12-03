@@ -31,12 +31,14 @@ class DetailScreen extends StatefulWidget {
     required this.store,
     this.resumeOnOpen = false,
     this.downloadOnOpen = false,
+    this.initialDetail,
   });
   final Drama drama;
   final AppRepository repository;
   final LocalStore store;
   final bool resumeOnOpen;
   final bool downloadOnOpen;
+  final DramaDetail? initialDetail;
   @override
   State<DetailScreen> createState() => _DetailScreenState();
 }
@@ -68,7 +70,12 @@ class _DetailScreenState extends State<DetailScreen> {
     _profileEpoch = widget.store.profileEpoch;
     widget.store.addListener(_onStoreChanged);
     widget.store.libraryChanges.addListener(_onStoreChanged);
-    _load();
+    _detail = widget.initialDetail;
+    if (_detail == null) {
+      _load();
+    } else {
+      _loading = false;
+    }
   }
 
   @override
@@ -115,7 +122,12 @@ class _DetailScreenState extends State<DetailScreen> {
           .current(widget.drama)
           .merge(detail.drama);
       setState(() {
-        _detail = DramaDetail(merged, detail.episodes, warning: detail.warning);
+        _detail = DramaDetail(
+          merged,
+          detail.episodes,
+          warning: detail.warning,
+          related: detail.related,
+        );
         _loading = false;
         _episodePage =
             resumeEpisodeIndex(
@@ -177,6 +189,7 @@ class _DetailScreenState extends State<DetailScreen> {
           updated,
           _detail!.episodes,
           warning: _detail!.warning,
+          related: _detail!.related,
         );
       });
       widget.repository.catalogUpdates.publish(updated);
@@ -318,11 +331,26 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
+  Widget _relatedItem(Drama item) => ListTile(
+    title: Text(item.title),
+    trailing: const Icon(Icons.chevron_right_rounded),
+    onTap: () => Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DetailScreen(
+          drama: item,
+          repository: widget.repository,
+          store: widget.store,
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final drama = _detail?.drama ?? widget.drama;
     final watched = widget.store.watched(drama.id);
     final episodes = _detail?.episodes ?? <Episode>[];
+    final related = _detail?.related ?? const <Drama>[];
     final resumeIndex = resumeEpisodeIndex(episodes, watched);
     final television = AppLayout.isTelevision(context);
     final allowed =
@@ -389,7 +417,16 @@ class _DetailScreenState extends State<DetailScreen> {
                         ),
                         const VerticalDivider(width: 1),
                         Expanded(
-                          child: _loading || _error != null || episodes.isEmpty
+                          child:
+                              !_loading && _error == null && related.isNotEmpty
+                              ? ListView(
+                                  padding: const EdgeInsets.all(12),
+                                  children: [
+                                    for (final item in related)
+                                      _relatedItem(item),
+                                  ],
+                                )
+                              : _loading || _error != null || episodes.isEmpty
                               ? _episodeStatus()
                               : Column(
                                   children: [
@@ -424,7 +461,14 @@ class _DetailScreenState extends State<DetailScreen> {
                           child: _overview(drama),
                         ),
                       ),
-                      if (_loading || _error != null || episodes.isEmpty)
+                      if (!_loading && _error == null && related.isNotEmpty)
+                        SliverList(
+                          delegate: SliverChildBuilderDelegate(
+                            (_, index) => _relatedItem(related[index]),
+                            childCount: related.length,
+                          ),
+                        )
+                      else if (_loading || _error != null || episodes.isEmpty)
                         SliverFillRemaining(
                           hasScrollBody: false,
                           child: _episodeStatus(),
@@ -492,63 +536,70 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
           ),
         ),
-        bottomNavigationBar: Material(
-          color: Theme.of(context).colorScheme.surface,
-          child: SafeArea(
-            top: false,
-            child: Center(
-              heightFactor: 1,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1000),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                  child: Row(
-                    children: [
-                      if (widget.repository.supportsDownloads &&
-                          widget.store.canDownload) ...[
-                        IconButton.filledTonal(
-                          tooltip: '下载选集',
-                          onPressed: allowed && !_loading && episodes.isNotEmpty
-                              ? _download
-                              : null,
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(52, 52),
-                          ),
-                          icon: const Icon(Icons.download_rounded),
-                        ),
-                        const SizedBox(width: 12),
-                      ],
-                      Expanded(
-                        child: FilledButton.icon(
-                          key: const ValueKey('start-play'),
-                          autofocus: television,
-                          focusNode: television ? _playFocus : null,
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 52),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 12,
+        bottomNavigationBar: related.isNotEmpty && episodes.isEmpty
+            ? null
+            : Material(
+                color: Theme.of(context).colorScheme.surface,
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    heightFactor: 1,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1000),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                        child: Row(
+                          children: [
+                            if (widget.repository.supportsDownloads &&
+                                widget.store.canDownload) ...[
+                              IconButton.filledTonal(
+                                tooltip: '下载选集',
+                                onPressed:
+                                    allowed && !_loading && episodes.isNotEmpty
+                                    ? _download
+                                    : null,
+                                style: IconButton.styleFrom(
+                                  minimumSize: const Size(52, 52),
+                                ),
+                                icon: const Icon(Icons.download_rounded),
+                              ),
+                              const SizedBox(width: 12),
+                            ],
+                            Expanded(
+                              child: FilledButton.icon(
+                                key: const ValueKey('start-play'),
+                                autofocus: television,
+                                focusNode: television ? _playFocus : null,
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 52),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 12,
+                                  ),
+                                ),
+                                onPressed:
+                                    !allowed || _loading || episodes.isEmpty
+                                    ? null
+                                    : () => _play(resumeIndex, resume: true),
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 26,
+                                ),
+                                label: Text(
+                                  watched != null && episodes.isNotEmpty
+                                      ? '继续播放 · 第 ${episodes[resumeIndex].number} 集'
+                                      : '立即播放',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
                             ),
-                          ),
-                          onPressed: !allowed || _loading || episodes.isEmpty
-                              ? null
-                              : () => _play(resumeIndex, resume: true),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 26),
-                          label: Text(
-                            watched != null && episodes.isNotEmpty
-                                ? '继续播放 · 第 ${episodes[resumeIndex].number} 集'
-                                : '立即播放',
-                            textAlign: TextAlign.center,
-                          ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ),
       ),
     );
   }

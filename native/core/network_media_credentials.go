@@ -16,6 +16,8 @@ type providerMediaCredentials struct {
 	userAgent   string
 	omitReferer bool
 	expires     time.Time
+	idj         *idjMediaAccess
+	extra       http.Header
 }
 
 type providerMediaCredentialsKey struct{}

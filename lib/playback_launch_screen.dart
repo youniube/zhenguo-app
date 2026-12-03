@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'app_notice.dart';
 import 'core_bridge.dart';
+import 'detail_screen.dart';
 import 'follow_state.dart';
 import 'local_store.dart';
 import 'models.dart';
@@ -30,10 +31,24 @@ Future<void> openPlaybackDirectly(
       mergedDrama,
       detail.episodes,
       warning: detail.warning,
+      related: detail.related,
     );
     repository.catalogUpdates.publish(mergedDrama, retryCover: true);
     await saveUserChange(context, () => store.refreshDrama(mergedDrama));
     if (!context.mounted || profileEpoch != store.profileEpoch) return;
+    if (merged.related.isNotEmpty) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => DetailScreen(
+            drama: mergedDrama,
+            repository: repository,
+            store: store,
+            initialDetail: merged,
+          ),
+        ),
+      );
+      return;
+    }
     if (merged.episodes.isEmpty) {
       throw AppFailure('暂时没有可播放的集数');
     }
@@ -141,12 +156,26 @@ class _PlaybackLaunchScreenState extends State<PlaybackLaunchScreen> {
         drama,
         detail.episodes,
         warning: detail.warning,
+        related: detail.related,
       );
       widget.repository.catalogUpdates.publish(drama, retryCover: true);
       await saveUserChange(context, () => widget.store.refreshDrama(drama));
       if (!mounted ||
           generation != _generation ||
           _profileEpoch != widget.store.profileEpoch) {
+        return;
+      }
+      if (merged.related.isNotEmpty) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute<void>(
+            builder: (_) => DetailScreen(
+              drama: drama,
+              repository: widget.repository,
+              store: widget.store,
+              initialDetail: merged,
+            ),
+          ),
+        );
         return;
       }
       if (merged.episodes.isEmpty) {

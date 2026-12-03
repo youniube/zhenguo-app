@@ -103,7 +103,7 @@ func isHuangguoProviderSource(source string) bool {
 	case sourceHuangguoAI, sourceHuangguoVideo, sourceHuangdou, sourceHongguo, sourceHuangju, sourceYeguo, sourceDSD, sourceCloudFront, sourceIkanbot, sourceA123, sourceXiaopingguo, sourceMiguoHoney:
 		return true
 	default:
-		return isDuanjuProviderSource(source)
+		return isDuanjuProviderSource(source) || idjSourceID.MatchString(source)
 	}
 }
 
@@ -124,7 +124,7 @@ func canonicalProviderSource(source string) string {
 		return sourceYeguo
 	case "dsd", "dsd.com.se", "www.dsd.com.se":
 		return sourceDSD
-	case "ikanbot", "ikanbot.com", "www.ikanbot.com", "www1.ikanbot.com":
+	case "ikanbot", "ikanbot.com", "www.ikanbot.com", "www1.ikanbot.com", "www2.ikanbot.com":
 		return sourceIkanbot
 	case "a123", "a123tv.com", "www.a123tv.com":
 		return sourceA123

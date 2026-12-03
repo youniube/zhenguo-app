@@ -117,7 +117,7 @@ func providerSourceForURL(raw string) string {
 		return sourceYeguo
 	case host == "dsd.com.se" || host == "www.dsd.com.se":
 		return sourceDSD
-	case host == "ikanbot.com" || host == "www.ikanbot.com" || host == "www1.ikanbot.com":
+	case host == "ikanbot.com" || host == "www.ikanbot.com" || host == "www1.ikanbot.com" || host == "www2.ikanbot.com":
 		return sourceIkanbot
 	case host == "a123tv.com" || host == "www.a123tv.com":
 		return sourceA123
@@ -178,6 +178,9 @@ func (d *Downloader) resolveProviderMedia(ctx context.Context, task Task) (provi
 	chapter.Source = canonicalProviderSource(chapter.Source)
 	if chapter.Source == "" {
 		chapter.Source = sourceFromDramaID(task.DramaID)
+	}
+	if idjSourceID.MatchString(chapter.Source) {
+		return d.resolveIDJMedia(ctx, task)
 	}
 	if chapter.Source == sourceCloudFront {
 		return d.resolveLegacyMedia(ctx, task)

@@ -158,7 +158,7 @@ class WatchStats {
     }
     final days = value['days'] as Map;
     final sources = value['sources'] as Map;
-    if (days.length > maxDays || sources.length > SourceSite.allValues.length) {
+    if (days.length > maxDays || sources.length > 512) {
       throw const FormatException('观看统计过多');
     }
     for (final entry in days.entries) {
@@ -173,7 +173,8 @@ class WatchStats {
     }
     for (final entry in sources.entries) {
       if (entry.key is! String ||
-          !SourceSite.isKnown(entry.key as String) ||
+          (!SourceSite.isKnown(entry.key as String) &&
+              !SourceSite.isIdjSourceId(entry.key as String)) ||
           !validSeconds(entry.value)) {
         throw const FormatException('观看站源统计无效');
       }

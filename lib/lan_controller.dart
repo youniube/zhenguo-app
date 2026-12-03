@@ -180,22 +180,24 @@ class LanController extends ChangeNotifier with WidgetsBindingObserver {
     Map<String, dynamic> data = const {},
   ]) => repository.lan(command, {'generation': _generation, ...data});
 
+  List<String> get _lanSourceIds => [
+    for (final source in store.sources)
+      if (!source.isIdjPlugin) source.id,
+  ];
+
   Map<String, dynamic> _config() => {
     'name': deviceName,
     'kind': kind,
     'account': store.lanDocument.replica,
     'user': store.profile.name,
-    'sources': store.sources.map((source) => source.id).toList(),
+    'sources': _lanSourceIds,
     'autoSync': autoSync,
   };
 
   Map<String, dynamic> _peerConfig() => {
     ..._config(),
-    'sources': store.sources
-        .map((source) => source.id)
-        .where(lanLegacySources.contains)
-        .toList(),
-    'sourceOptions': store.sources.map((source) => source.id).toList(),
+    'sources': _lanSourceIds.where(lanLegacySources.contains).toList(),
+    'sourceOptions': _lanSourceIds,
   };
 
   void _storeChanged() {
@@ -206,7 +208,7 @@ class LanController extends ChangeNotifier with WidgetsBindingObserver {
         store.locked,
         enabled,
         store.locked ? '' : deviceName,
-        store.sources.map((source) => source.id).toList(),
+        _lanSourceIds,
         _foreground,
       ]);
       if (configuration != _configuration) {

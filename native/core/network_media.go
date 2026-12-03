@@ -134,6 +134,17 @@ func (d *Downloader) doMediaRequestWithClient(request *http.Request, client *htt
 	request = request.Clone(request.Context())
 	mediaRequestHeaders(request, request.Header.Get("Referer"))
 	if credentials, _ := request.Context().Value(providerMediaCredentialsKey{}).(*providerMediaCredentials); credentials != nil {
+		if credentials.idj != nil {
+			if err := credentials.applyIDJ(request); err != nil {
+				return nil, err
+			}
+			client := credentials.idj.client(client.Timeout)
+			response, err := client.Do(request)
+			if err == nil {
+				observeSourceResponse(request.Context(), response)
+			}
+			return response, err
+		}
 		if err := credentials.apply(request); err != nil {
 			return nil, err
 		}

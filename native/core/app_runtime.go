@@ -49,6 +49,7 @@ type Downloader struct {
 	rankings               rankingCache
 	cfg                    Config
 	client                 *http.Client
+	idj                    *idjRegistry
 	huangdouDetails        map[string]huangdouDetailEntry
 	huangdouDetailPending  map[string]*huangdouDetailCall
 	providerMu             sync.Mutex
@@ -102,6 +103,7 @@ type nativeDrama struct {
 
 type nativeInput struct {
 	YSP              map[string]any          `json:"ysp"`
+	IDJ              nativeIDJInput          `json:"idj"`
 	LAN              json.RawMessage         `json:"lan"`
 	ExpectedVersions map[string]string       `json:"expectedVersions"`
 	SystemProxy      nativeSystemProxy       `json:"systemProxy"`
@@ -273,6 +275,9 @@ func newNativeEngine(directory string) (*nativeEngine, error) {
 	router := &proxyRouter{}
 	d := &Downloader{cfg: cfg, providerHosts: map[string]string{}, proxyRouter: router,
 		limiter: newRequestLimiter(3, 250*time.Millisecond), diagnostics: newDiagnosticLog(directory)}
+	if buildAllSources == "true" {
+		d.idj = loadIDJRegistry(directory)
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	transport.MaxIdleConnsPerHost = 8
@@ -297,6 +302,7 @@ func newNativeEngine(directory string) (*nativeEngine, error) {
 	d.loadRankingCache()
 	engine.loadCatalogCache()
 	engine.loadSourceRecords()
+	engine.resetIDJCatalogFreshness()
 	engine.covers = newNativeCoverCache(directory, d)
 	engine.downloads = newNativeDownloads(engine)
 	return engine, nil
@@ -391,14 +397,24 @@ func nativeDispatch(input nativeInput) (any, error) {
 			}
 			nativeState.engine = engine
 		}
+		engine := nativeState.engine
 		nativeState.Unlock()
-		version := "0.2.187"
-		return map[string]any{"version": version, "standalone": true, "allSources": buildAllSources == "true", "capabilitySchema": 1, "sources": nativeCapabilities(version)}, nil
+		version := "0.2.189"
+		result := map[string]any{"version": version, "standalone": true, "allSources": buildAllSources == "true", "capabilitySchema": 1, "sources": nativeCapabilities(version)}
+		if engine.downloader != nil && engine.downloader.idj != nil {
+			result["idjPlugins"] = engine.downloader.idj.installed()
+		}
+		return result, nil
 	}
 	engine := nativeState.engine
 	nativeState.Unlock()
 	if engine == nil {
 		return nil, errors.New("应用核心尚未就绪，请重新打开应用")
+	}
+	for _, source := range []string{canonicalProviderSource(input.Source), sourceFromDramaID(input.Drama.ID)} {
+		if idjSourceID.MatchString(source) && (engine.downloader == nil || engine.downloader.idj.plugin(source) == nil) {
+			return nil, errors.New("请先安装此 i短剧插件")
+		}
 	}
 	duration := 60 * time.Second
 	if input.Action == "moveDownloads" {
@@ -417,6 +433,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		ctx = work
 	}
 	switch input.Action {
+	case "idj":
+		return engine.manageIDJ(ctx, input.Command, input.IDJ)
 	case "ysp":
 		return engine.nativeYSP(input)
 	case "lan":
@@ -575,6 +593,10 @@ func (engine *nativeEngine) nativeSearchProgress(input nativeInput) nativeCatalo
 
 func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput) (nativeCatalogResult, error) {
 	source := canonicalProviderSource(input.Source)
+	if idjSourceID.MatchString(source) {
+		input.Source = source
+		return engine.idjCatalog(ctx, input)
+	}
 	if !isHuangguoProviderSource(source) {
 		return nativeCatalogResult{}, errors.New("请选择有效站源")
 	}
@@ -826,6 +848,9 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama nativeDrama)
 	if !valid {
 		return nil, errors.New("剧集信息无效，请刷新剧库")
 	}
+	if idjSourceID.MatchString(source) {
+		return engine.idjDetail(ctx, drama, source, sourceID)
+	}
 	var title string
 	var raw Drama
 	var chapters []Chapter
@@ -913,7 +938,7 @@ func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput
 		media = engine.downloader.prepareXiaopingguoPlayback(ctx, media)
 	}
 	choice := nativePlaybackChoices(media, input.Quality)
-	if source := sourceFromDramaID(input.Drama.ID); isFilmProviderSource(source) {
+	if source := sourceFromDramaID(input.Drama.ID); isFilmProviderSource(source) || idjSourceID.MatchString(source) {
 		choice.source = source
 	}
 	return engine.nativeOpenPlayback(ctx, choice)

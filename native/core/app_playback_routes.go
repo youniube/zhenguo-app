@@ -166,7 +166,7 @@ func (engine *nativeEngine) nativeSelectFilmRoute(ctx context.Context, session s
 	if !exists {
 		return nativePlan{}, errors.New("播放线路已失效，请重新解析播放")
 	}
-	if !isFilmProviderSource(choice.source) || !nativeSourceAvailable(choice.source) {
+	if (!isFilmProviderSource(choice.source) && engine.downloader.idj.plugin(choice.source) == nil) || !nativeSourceAvailable(choice.source) {
 		return nativePlan{}, errNativeBuildSource
 	}
 	choice.index = route

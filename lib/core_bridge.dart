@@ -19,6 +19,7 @@ import 'ranking_models.dart';
 import 'cover_decoder.dart';
 import 'catalog_updates.dart';
 import 'download_collections.dart';
+import 'idj_sources.dart';
 import 'resource_settings.dart';
 import 'network_exit.dart';
 import 'library_transfer.dart';
@@ -134,6 +135,15 @@ abstract class AppRepository {
     bool force = false,
   }) async => const [CatalogCategory.all];
   bool get supportsSourceManagement => false;
+  bool get supportsIdjPlugins => false;
+  List<IdjPlugin> get idjPlugins => const [];
+  Future<IdjSubscription> inspectIdjSubscription(String url) async =>
+      throw AppFailure('当前环境不支持 i短剧订阅');
+  Future<void> changeIdjPlugin(
+    String command,
+    String id, {
+    String url = '',
+  }) async => throw AppFailure('当前环境不支持 i短剧订阅');
   Future<SourceStatus> sourceStatus(String source) async =>
       SourceStatus.fromJson({'source': source});
   Future<SourceStatus> startSourceJob(
@@ -232,6 +242,46 @@ class NativeRepository extends AppRepository {
   int _readSequence = 0;
   final _activeReads = <String, int>{};
   final _boardSources = <String, String>{};
+  List<IdjPlugin> _idjPlugins = const [];
+
+  @override
+  bool supportsIdjPlugins = false;
+
+  @override
+  List<IdjPlugin> get idjPlugins => _idjPlugins;
+
+  void _updateIdjPlugins(Object? rows) {
+    _idjPlugins = List.unmodifiable([
+      for (final row in rows as List? ?? const [])
+        IdjPlugin.fromJson(Map<String, dynamic>.from(row as Map)),
+    ]);
+    SourceSite.installIdjPlugins(_idjPlugins);
+  }
+
+  @override
+  Future<IdjSubscription> inspectIdjSubscription(String url) async =>
+      IdjSubscription.fromJson(
+        await _call({
+          'action': 'idj',
+          'command': 'inspect',
+          'idj': {'url': url},
+        }),
+      );
+
+  @override
+  Future<void> changeIdjPlugin(
+    String command,
+    String id, {
+    String url = '',
+  }) async {
+    final result = await _call({
+      'action': 'idj',
+      'command': command,
+      'idj': {'url': url, 'id': id},
+    });
+    _updateIdjPlugins(result['installed']);
+    access?.installedSourcesChanged();
+  }
 
   @override
   Future<Map<String, dynamic>> lan(
@@ -589,6 +639,12 @@ class NativeRepository extends AppRepository {
               }.contains(input['command']);
       final epoch = access?.profileEpoch;
       if (!unrestricted && access?.locked == true) throw AppFailure('请先解锁当前用户');
+      if (action == 'idj' &&
+          (!supportsIdjPlugins ||
+              access?.fullMode != true ||
+              access?.profile.admin != true)) {
+        throw AppFailure('仅真果鉴管理员可以管理 i短剧插件');
+      }
       if (action == 'ysp' &&
           !unrestricted &&
           access != null &&
@@ -717,6 +773,8 @@ class NativeRepository extends AppRepository {
         build['sources'],
         build['capabilitySchema'],
       );
+      supportsIdjPlugins = allSourcesEnabled && build['idjPlugins'] is List;
+      _updateIdjPlugins(build['idjPlugins']);
     } on FormatException catch (error) {
       throw AppFailure(error.message);
     }

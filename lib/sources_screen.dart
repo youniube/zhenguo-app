@@ -7,6 +7,7 @@ import 'app_notice.dart';
 import 'app_layout.dart';
 import 'core_bridge.dart';
 import 'diagnostics_screen.dart';
+import 'idj_subscriptions_screen.dart';
 import 'local_store.dart';
 import 'models.dart';
 import 'remote_widgets.dart';
@@ -260,6 +261,23 @@ class _SourcesScreenState extends State<SourcesScreen> {
               child: ListView(
                 padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
                 children: [
+                  if (widget.repository.supportsIdjPlugins &&
+                      widget.store.fullMode &&
+                      !widget.store.locked &&
+                      widget.store.profile.admin)
+                    ListTile(
+                      leading: const Icon(Icons.extension_outlined),
+                      title: const Text('i短剧订阅'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => IdjSubscriptionsScreen(
+                            repository: widget.repository,
+                            store: widget.store,
+                          ),
+                        ),
+                      ),
+                    ),
                   const Padding(
                     padding: EdgeInsets.only(bottom: 16),
                     child: Text(

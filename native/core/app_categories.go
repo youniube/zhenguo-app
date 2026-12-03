@@ -37,6 +37,10 @@ func validNativeCategory(source, category string) bool {
 	if category == "" {
 		return true
 	}
+	if idjSourceID.MatchString(source) {
+		_, valid := decodeIDJCategory(category)
+		return valid
+	}
 	if len(category) > 128 || strings.ContainsAny(category, "|/\\\x00\r\n") {
 		return false
 	}
@@ -81,6 +85,9 @@ func validNativeCategory(source, category string) bool {
 
 func (engine *nativeEngine) nativeCategories(ctx context.Context, source string, force bool) ([]nativeCategory, error) {
 	source = canonicalProviderSource(source)
+	if idjSourceID.MatchString(source) {
+		return engine.idjCategories(ctx, source)
+	}
 	all := []nativeCategory{{Name: "全部"}}
 	switch source {
 	case sourceHongguo:

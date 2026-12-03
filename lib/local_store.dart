@@ -160,6 +160,8 @@ class LocalStore extends ChangeNotifier {
   List<SourceSite> get sources =>
       SourceSite.values.where((site) => allowsSource(site.id)).toList();
 
+  void installedSourcesChanged() => _notify();
+
   void _loadLibrary() {
     _lanDocumentCache = null;
     _history.clear();
